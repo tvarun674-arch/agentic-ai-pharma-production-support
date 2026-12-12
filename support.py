@@ -6,10 +6,25 @@ def tokens(s): return set(re.findall(r"[a-z0-9]+",s.lower()))
 def gemini(prompt):
     key=os.environ.get("GEMINI_API_KEY")
     if not key: raise RuntimeError("GEMINI_API_KEY missing")
-    model=os.environ.get("GEMINI_MODEL","gemini-2.5-flash")
+    model=os.environ.get("GEMINI_MODEL")
+    if not model:
+        url="https://generativelanguage.googleapis.com/v1beta/models"
+        available=[]
+        while url:
+            req=urllib.request.Request(url,headers={"x-goog-api-key":key})
+            with urllib.request.urlopen(req,timeout=45) as response: page=json.load(response)
+            available.extend(m["name"].split("/")[-1] for m in page.get("models",[]) if "generateContent" in m.get("supportedGenerationMethods",[]) and "flash" in m["name"] and not any(x in m["name"] for x in ("image","audio","tts","embedding","robotics","preview","experimental")))
+            token=page.get("nextPageToken")
+            if token:
+                from urllib.parse import urlencode
+                url="https://generativelanguage.googleapis.com/v1beta/models?"+urlencode({"pageToken":token})
+            else: url=None
+        if not available: raise RuntimeError("No compatible Flash model discovered")
+        model=sorted(available, key=lambda x: ("lite" in x,x))[0]
     if not re.fullmatch(r"[a-zA-Z0-9.-]+",model): raise ValueError("Invalid model")
     req=urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",data=json.dumps({"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"responseMimeType":"application/json"}}).encode(),headers={"Content-Type":"application/json","x-goog-api-key":key})
     with urllib.request.urlopen(req,timeout=45) as response: result=json.load(response)
+    print("Gemini model responded:",model)
     return json.loads(result["candidates"][0]["content"]["parts"][0]["text"])
 class Support:
     def __init__(self,path,model=None):
